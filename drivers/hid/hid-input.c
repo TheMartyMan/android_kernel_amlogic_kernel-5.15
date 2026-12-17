@@ -48,6 +48,16 @@ static const struct {
 	__s32 y;
 }  hid_hat_to_axis[] = {{ 0, 0}, { 0,-1}, { 1,-1}, { 1, 0}, { 1, 1}, { 0, 1}, {-1, 1}, {-1, 0}, {-1,-1}};
 
+/*
+ * Report the right mouse button as BTN_SIDE, which Android turns into the Back
+ * key. TV interfaces have no use for a right click, and few mice have side
+ * buttons. Off by default, changed at run time by user space.
+ */
+static bool right_click_back;
+module_param(right_click_back, bool, 0644);
+MODULE_PARM_DESC(right_click_back,
+		 "Report the right mouse button as the side (back) button (default: false)");
+
 #define map_abs(c)	hid_map_usage(hidinput, usage, &bit, &max, EV_ABS, (c))
 #define map_rel(c)	hid_map_usage(hidinput, usage, &bit, &max, EV_REL, (c))
 #define map_key(c)	hid_map_usage(hidinput, usage, &bit, &max, EV_KEY, (c))
@@ -1490,6 +1500,12 @@ void hidinput_hid_event(struct hid_device *hid, struct hid_field *field, struct 
 	    (!test_bit(usage->code, input->key)) == value)
 		input_event(input, EV_MSC, MSC_SCAN, usage->hid);
 
+	if (unlikely(right_click_back) && usage->type == EV_KEY &&
+	    usage->code == BTN_RIGHT && test_bit(BTN_SIDE, input->keybit)) {
+		input_event(input, EV_KEY, BTN_SIDE, value);
+		return;
+	}
+
 	input_event(input, usage->type, usage->code, value);
 
 	if ((field->flags & HID_MAIN_ITEM_RELATIVE) &&
@@ -2052,6 +2068,14 @@ int hidinput_connect(struct hid_device *hid, unsigned int force)
 			hidinput_cleanup_hidinput(hid, hidinput);
 			continue;
 		}
+
+		/*
+		 * For right_click_back, which may be switched on later. Not while
+		 * the buttons are mapped: a real side button would be dropped as a
+		 * duplicate.
+		 */
+		if (test_bit(BTN_RIGHT, hidinput->input->keybit))
+			set_bit(BTN_SIDE, hidinput->input->keybit);
 
 		if (input_register_device(hidinput->input))
 			goto out_unwind;
